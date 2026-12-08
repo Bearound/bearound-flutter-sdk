@@ -494,29 +494,20 @@ on both platforms.
 | **Android** | The connected access point **and its neighbours**, with RSSI | Have **either** `ACCESS_FINE_LOCATION` **or** `NEARBY_WIFI_DEVICES` (13+) granted at runtime. Both are already declared by the plugin's manifest, but **your app must request one of them** — see below |
 | **iOS** | Only the **connected** access point, without RSSI (no public API for neighbours) | **Two** things: the **Access WiFi Information** capability, **and** location authorisation — iOS returns nothing without either |
 
-> ### ⚠️ Isto desbloqueia a coleta — não garante que ela continue em background
+> ### ⚠️ In the background, Wi-Fi needs one permission more
 >
-> A tabela cobre **o que libera** o Wi-Fi. Falta a parte que surpreende: **por quanto
-> tempo**.
+> The table covers **what unlocks** Wi-Fi collection. The background has its own rule:
 >
-> - **Android:** a partir do 10, app em background **sem `ACCESS_BACKGROUND_LOCATION`**
->   recebe lista de scan vazia e o BSSID placeholder `02:00:00:00:00:00`. Não é erro, não é
->   exceção — o SDK descarta o placeholder e `wifis[]` chega vazio. Medido em produção num
->   SDK irmão: **25 pontos de acesso viraram zero no instante em que o app foi para
->   background**, com todas as permissões concedidas.
-> - **iOS:** com `.whenInUse` o sistema para de revelar o access point em background e
->   retorna `nil`. `.always` é o que mantém a coleta viva.
+> - **Android:** from Android 10 on, a backgrounded app without `ACCESS_BACKGROUND_LOCATION`
+>   receives an empty scan list, so `wifis[]` arrives empty while the app is in the
+>   background.
+> - **iOS:** with `.whenInUse` the system reveals the access point only while the app is
+>   open. `.always` keeps it available in the background.
 >
-> Como uma frota passa quase todo o tempo em background, "só em foreground" significa na
-> prática **quase nunca** — e um teste manual com o app aberto passa perfeitamente.
->
-> **O plugin já pede os dois por você:** `Permission.locationAlways` no Android e a
-> autorização `.always` no iOS, ambos dentro de `requestPermissions()`. Se você mexer nesse
-> fluxo, saiba o que está removendo. Confira o resultado no payload:
-> `device.permissions.backgroundLocation`.
->
-> No Android isso implica **revisão de política da Google Play**, com vídeo de
-> demonstração. Vale saber antes de submeter, não depois da rejeição.
+> `requestPermissions()` asks for `.always` on iOS. On Android it asks for background
+> location only when you pass `includeBackgroundLocation: true`: see
+> [Background location (Android)](#background-location-android). Check the result in the
+> payload: `device.permissions.backgroundLocation`.
 
 On iOS, "add the capability" means this key in `ios/Runner/Runner.entitlements` (the same file
 the push setup uses — Xcode writes it for you via Signing & Capabilities → + Capability →
@@ -561,6 +552,28 @@ behaves the same.
 await BearoundFlutterSdk.requestPermissions(includeBackgroundLocation: true);
 ```
 
+**Do you need it?**
+
+| Your goal | Background location |
+|---|---|
+| Beacon detection with the app open, in the background or closed | Not needed: it runs on `BLUETOOTH_SCAN` on Android 12+ |
+| Device location and Wi-Fi observations while the app is open | Not needed: foreground location covers it |
+| Device location and Wi-Fi observations while the app is in the background or closed | Needed |
+
+**What the user sees.** On Android 11 and above this permission has no dialog. The system
+opens your app's Location permission page in Settings, the user selects "Allow all the time"
+and returns to your app. On Android 10 the option appears in the permission dialog itself.
+On iOS the equivalent level is Always, which the system presents as a prompt.
+
+**When to ask.** Because the request takes the user out of your app, keep it out of the
+first-launch permission sequence:
+
+- Ask from the feature that benefits from it (for example, when the user turns on in-store
+  offers), after foreground location has been granted.
+- Show your own screen first, explaining why and telling the user to pick "Allow all the
+  time" on the next page. Google Play expects this in-app disclosure for background location.
+- Treat it as an upgrade: beacon detection keeps working when the user skips it.
+
 **Why the SDK will not ask for you.** Google Play requires the host app to show a prominent
 disclosure *before* any background-location request. An SDK asking on its own takes that
 ordering away: the system screen appears regardless of what the user answered to your
@@ -573,8 +586,8 @@ gets an empty Wi-Fi scan list and the placeholder BSSID `02:00:00:00:00:00`. The
 and nothing in logcat: `wifis[]` simply arrives empty as soon as the app goes to background.
 
 **What you do NOT lose.** Beacon detection is unaffected: on Android 12+ the scan runs on
-`BLUETOOTH_SCAN` alone, with no location involved. Encounters, `location` and the presence
-heartbeat also keep working. The cost is confined to Wi-Fi observations while backgrounded.
+`BLUETOOTH_SCAN` alone, with no location involved. Encounters and the presence heartbeat also
+keep working. The cost is confined to the last row of the table above.
 
 So: an app that needs Wi-Fi observations in background asks for it, behind its own
 disclosure. An app that does not need it skips the permission — and the Play declaration that
